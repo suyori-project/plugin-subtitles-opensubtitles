@@ -1,5 +1,7 @@
 # Suyori OpenSubtitles Subtitle Plugin
 
+> **Status:** Pre-alpha plugin — paused pending Milestone 1. Verified against loopback mocks only; TV `parent_imdb_id`/`parent_tmdb_id` queries, user `/login` JWT authentication (anonymous API keys are capped at 5 downloads/day), and bounded CDN download validation are tracked for post-Milestone 1. See [issue #1](https://github.com/suyori-project/plugin-subtitles-opensubtitles/issues/1) and the [Suyori Roadmap](https://github.com/orgs/suyori-project/projects/1).
+
 Official OpenSubtitles subtitle provider plugin for [Suyori](https://github.com/suyori-project), licensed under `AGPL-3.0-or-later`.
 
 `suyori-plugin-subtitles-opensubtitles` bridges the OpenSubtitles REST API v1 to Suyori's `SubtitlesPluginService` ConnectRPC contract across `Anime`, `Show`, and `Movie` media domains.
