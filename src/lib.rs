@@ -3,8 +3,12 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod auth;
 pub mod client;
 pub mod config;
+mod download;
+mod rate;
+mod search;
 pub mod service;
 
 use std::sync::Arc;
@@ -16,13 +20,19 @@ use suyori_plugin_sdk::PluginServer;
 pub use config::{OpenSubtitlesConfig, OpenSubtitlesConfigError};
 pub use service::{OpenSubtitlesPlugin, PLUGIN_ID, PLUGIN_LICENSE_SPDX, PLUGIN_NAME};
 
-/// Assemble a ConnectRPC [`Router`] exposing `PluginService` and `SubtitlesPluginService`.
-///
-/// Suitable for mounting in-process inside `plugin-runner` or testing in memory.
-pub fn build_router(config: OpenSubtitlesConfig) -> Router {
+fn server(config: OpenSubtitlesConfig) -> PluginServer {
     let plugin = OpenSubtitlesPlugin::new(config);
     let shared = Arc::new(plugin.clone());
     PluginServer::with_lifecycle(plugin)
         .register(|router| SubtitlesPluginServiceExt::register(shared, router))
-        .into_router()
+}
+
+/// Assemble the lifecycle and subtitle ConnectRPC services.
+pub fn build_router(config: OpenSubtitlesConfig) -> Router {
+    server(config).into_router()
+}
+
+/// Mount the same services alongside a live HTTP health probe.
+pub fn build_axum_router(config: OpenSubtitlesConfig) -> suyori_plugin_sdk::axum::Router {
+    server(config).into_axum_router()
 }

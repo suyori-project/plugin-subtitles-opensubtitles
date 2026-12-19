@@ -1,38 +1,36 @@
-# Suyori OpenSubtitles Subtitle Plugin
+# Suyori OpenSubtitles plugin
 
-> **Status:** Pre-alpha plugin — paused pending Milestone 1. Verified against loopback mocks only; TV `parent_imdb_id`/`parent_tmdb_id` queries, user `/login` JWT authentication (anonymous API keys are capped at 5 downloads/day), and bounded CDN download validation are tracked for post-Milestone 1. See [issue #1](https://github.com/suyori-project/plugin-subtitles-opensubtitles/issues/1) and the [Suyori Roadmap](https://github.com/orgs/suyori-project/projects/1).
+This [Suyori](https://github.com/suyori-project) plugin searches OpenSubtitles and returns subtitle files through [SubtitlesPluginService](https://github.com/suyori-project/contracts/blob/main/proto/suyori/plugin/v1/playback.proto). It can run as a standalone service or under a path prefix in a plugin host.
 
-Official OpenSubtitles subtitle provider plugin for [Suyori](https://github.com/suyori-project), licensed under `AGPL-3.0-or-later`.
-
-`suyori-plugin-subtitles-opensubtitles` bridges the OpenSubtitles REST API v1 to Suyori's `SubtitlesPluginService` ConnectRPC contract across `Anime`, `Show`, and `Movie` media domains.
-
-## Capabilities
-
-- **Subtitle Search**: Queries `GET /subtitles` by IMDb ID, TMDB ID, file hash (`moviehash`), season and episode number, and preferred languages, with release-title query fallback when external IDs or hashes are absent.
-- **Subtitle Download**: Exchanges selected track IDs via `POST /download` for temporary download links and returns the subtitle bytes, format, and content type without forwarding the API key to CDN hosts.
-- **Rate-Limit & Quota Visibility**: Tracks OpenSubtitles HTTP rate-limit headers and daily download quota metadata, reporting live buckets through `GetRateLimitStatus`.
-- **File-Backed Credentials**: Loads the OpenSubtitles API key exclusively from a `file://` path without logging secret values.
+Search accepts IMDb and TMDB IDs, an OpenSubtitles movie hash, language preferences and episode numbers. Series IDs are sent separately from episode IDs. When IDs and a valid hash are unavailable, search uses the release title. Results include up to eight pages or 400 distinct files.
 
 ## Configuration
 
-| Environment Variable | Required | Description |
-| --- | --- | --- |
-| `SUYORI_LISTEN_ADDR` | No | Listen address (default `0.0.0.0:8081`) |
-| `OPENSUBTITLES_API_BASE` | No | OpenSubtitles REST API v1 base URL (default `https://api.opensubtitles.com/api/v1`) |
-| `OPENSUBTITLES_API_KEY_FILE` | Yes (for API calls) | `file://` path to an OpenSubtitles API key |
-| `OPENSUBTITLES_USER_AGENT` | No | Custom `User-Agent` header sent to OpenSubtitles (default `Suyori v0.1.0`) |
-| `OPENSUBTITLES_TIMEOUT_MS` | No | Outbound HTTP request timeout in milliseconds (default `15000`) |
-| `OPENSUBTITLES_MAX_PAYLOAD_BYTES` | No | Maximum downloaded subtitle payload size in bytes (default `10485760`) |
+Mount an OpenSubtitles API key as a file and set `OPENSUBTITLES_API_KEY_FILE` to its URI, such as `file:///run/secrets/opensubtitles_key`. An optional OpenSubtitles account lets downloads use that account's quota. To enable it, mount both login files. All three secret settings accept absolute `file://` URIs only.
 
-## Documentation & Contracts
+| Variable | Default or purpose |
+| --- | --- |
+| `OPENSUBTITLES_API_KEY_FILE` | Required for API requests |
+| `OPENSUBTITLES_USERNAME_FILE` | Optional login name file |
+| `OPENSUBTITLES_PASSWORD_FILE` | Optional password file |
+| `OPENSUBTITLES_USER_AGENT` | `Suyori v0.1.0` |
+| `OPENSUBTITLES_API_BASE` | `https://api.opensubtitles.com/api/v1` |
+| `OPENSUBTITLES_TIMEOUT_MS` | 15000 milliseconds, up to 120000 |
+| `OPENSUBTITLES_MAX_PAYLOAD_BYTES` | 10485760 bytes per file, up to 64 MiB |
+| `SUYORI_LISTEN_ADDR` | `0.0.0.0:8081` in standalone mode |
 
-- Operator setup and deployment guides: [`suyori-project/docs`](https://github.com/suyori-project/docs)
-- Wire contracts (`PluginService`, `SubtitlesPluginService`): [`suyori-project/contracts`](https://github.com/suyori-project/contracts)
+The plugin caches the account session in memory and retries an unauthorized request once after refreshing the session. If OpenSubtitles rejects the login, correct the mounted credentials and restart the plugin. A missing API key or a failed provider check makes `GET /healthz` unhealthy. Use `GetRateLimitStatus` to inspect observed request budgets, retry delays and the download quota.
 
-## Building and Testing
+Temporary links receive no API key or account token. Downloads require HTTPS on an OpenSubtitles domain with public addresses. For an explicitly configured loopback or single-label service mirror, the exact configured origin may also serve files. Use HTTP mirrors only on isolated networks.
 
-```bash
+## Verification
+
+```sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --locked
+cargo deny check
+./tests/container.sh
 ```
+
+Set `CONTAINER_ENGINE=podman` to use Podman instead of Docker. The tests run the plugin against an isolated provider fixture using [published response examples](tests/fixtures/README.md). They do not access a live account or spend its quota. Follow [issue #1](https://github.com/suyori-project/plugin-subtitles-opensubtitles/issues/1) for integration status.

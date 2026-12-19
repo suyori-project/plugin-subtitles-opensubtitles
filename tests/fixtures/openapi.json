@@ -1,0 +1,50 @@
+{
+  "search": {
+    "page": 1,
+    "per_page": 50,
+    "total_count": 22,
+    "total_pages": 1,
+    "data": [
+      {
+        "id": "8520224",
+        "type": "subtitle",
+        "attributes": {
+          "language": "fr",
+          "hearing_impaired": false,
+          "foreign_parts_only": false,
+          "release": "Desperate Housewives S01E05 Come In, Stranger (VO+STFR&EN)_track4",
+          "files": [
+            {
+              "file_id": 9443515,
+              "cd_number": 1,
+              "file_name": "Desperate Housewives S01E05 Come In_ Stranger (VO+STFR.EN)_track4_fre"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "download": {
+    "requests": 3,
+    "remaining": 97,
+    "reset_time": "07 hours and 30 minutes",
+    "reset_time_utc": "2022-04-08T13:03:16.000Z",
+    "file_name": "castle.rock.s01e03.webrip.x264-tbs.ettv.-eng.ro.srt"
+  },
+  "login": {
+    "status": 200,
+    "base_url": "api.opensubtitles.com"
+  },
+  "formats": {
+    "data": {
+      "output_formats": [
+        "srt",
+        "sub",
+        "mpl",
+        "webvtt",
+        "dfxp",
+        "txt"
+      ]
+    }
+  }
+}

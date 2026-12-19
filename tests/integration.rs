@@ -1,16 +1,10 @@
 //! Integration tests for `suyori-plugin-subtitles-opensubtitles` against a loopback mock server.
 
-use std::collections::HashMap;
-use std::fs;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-
-use axum::extract::{Query, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
-use axum::routing::{get, post};
-use axum::{Json, Router as AxumRouter};
+mod support;
 use http::Uri;
-use serde_json::{Value, json};
+use std::fs;
+use std::sync::atomic::Ordering;
+use support::{SAMPLE_SRT, TEST_API_KEY, TEST_USER_AGENT, spawn_mock_opensubtitles};
 use suyori_contracts::buffa::{EnumValue, MessageField};
 use suyori_contracts::buffa_types::google::protobuf::{Struct, Value as ProtoValue, value};
 use suyori_contracts::connectrpc::client::{ClientConfig, ServiceTransport};
@@ -25,200 +19,15 @@ use suyori_contracts::suyori::plugin::v1::{
 };
 use suyori_plugin_sdk::conformance::assert_plugin_conformance;
 use suyori_plugin_subtitles_opensubtitles::{OpenSubtitlesConfig, PLUGIN_ID, build_router};
-use tokio::net::TcpListener;
-use tokio::sync::Mutex;
-
-const TEST_API_KEY: &str = "opensubtitles-test-fixture-key";
-const TEST_USER_AGENT: &str = "SuyoriTest v1.0";
-const SAMPLE_SRT: &str = "1\n00:00:01,000 --> 00:00:04,000\nHello from Suyori subtitles.\n";
-
-#[derive(Clone)]
-struct MockState {
-    base_url: String,
-    last_search_query: Arc<Mutex<HashMap<String, String>>>,
-    cdn_saw_api_key: Arc<AtomicBool>,
-}
-
-async fn spawn_mock_opensubtitles() -> (MockState, tokio::task::JoinHandle<()>) {
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind loopback mock OpenSubtitles");
-    let addr = listener.local_addr().expect("read local addr");
-    let base_url = format!("http://{addr}/api/v1");
-
-    let state = MockState {
-        base_url: base_url.clone(),
-        last_search_query: Arc::new(Mutex::new(HashMap::new())),
-        cdn_saw_api_key: Arc::new(AtomicBool::new(false)),
-    };
-
-    let app = AxumRouter::new()
-        .route("/api/v1/infos/formats", get(mock_formats))
-        .route("/api/v1/subtitles", get(mock_search))
-        .route("/api/v1/download", post(mock_download))
-        .route("/cdn/987654/episode.en.srt", get(mock_cdn_file))
-        .with_state(state.clone());
-
-    let handle = tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
-    });
-
-    (state, handle)
-}
-
-fn check_auth_headers(headers: &HeaderMap) -> Result<(), (StatusCode, Json<Value>)> {
-    let api_key = headers.get("api-key").and_then(|v| v.to_str().ok());
-    let ua = headers.get("user-agent").and_then(|v| v.to_str().ok());
-    if api_key != Some(TEST_API_KEY) {
-        return Err((
-            StatusCode::UNAUTHORIZED,
-            Json(json!({ "message": "invalid Api-Key" })),
-        ));
-    }
-    if ua != Some(TEST_USER_AGENT) {
-        return Err((
-            StatusCode::FORBIDDEN,
-            Json(json!({ "message": "missing expected User-Agent" })),
-        ));
-    }
-    Ok(())
-}
-
-fn rate_limit_headers(remaining_sec: &str, remaining_day: &str) -> HeaderMap {
-    let mut headers = HeaderMap::new();
-    headers.insert("x-ratelimit-limit-second", HeaderValue::from_static("5"));
-    headers.insert(
-        "x-ratelimit-remaining-second",
-        HeaderValue::from_str(remaining_sec).expect("header value"),
-    );
-    headers.insert("x-ratelimit-limit-day", HeaderValue::from_static("1000"));
-    headers.insert(
-        "x-ratelimit-remaining-day",
-        HeaderValue::from_str(remaining_day).expect("header value"),
-    );
-    headers.insert("x-ratelimit-reset-second", HeaderValue::from_static("1"));
-    headers
-}
-
-async fn mock_formats(
-    headers: HeaderMap,
-) -> Result<(StatusCode, HeaderMap, Json<Value>), (StatusCode, Json<Value>)> {
-    check_auth_headers(&headers)?;
-    Ok((
-        StatusCode::OK,
-        rate_limit_headers("4", "999"),
-        Json(json!({ "data": { "output_formats": ["srt", "webvtt", "ass"] } })),
-    ))
-}
-
-async fn mock_search(
-    State(state): State<MockState>,
-    headers: HeaderMap,
-    Query(params): Query<HashMap<String, String>>,
-) -> Result<(StatusCode, HeaderMap, Json<Value>), (StatusCode, Json<Value>)> {
-    check_auth_headers(&headers)?;
-    *state.last_search_query.lock().await = params.clone();
-
-    let hash_match = params.contains_key("moviehash");
-
-    Ok((
-        StatusCode::OK,
-        rate_limit_headers("3", "998"),
-        Json(json!({
-            "total_count": 2,
-            "data": [
-                {
-                    "id": "101",
-                    "type": "subtitle",
-                    "attributes": {
-                        "language": "en",
-                        "hearing_impaired": false,
-                        "foreign_parts_only": false,
-                        "moviehash_match": hash_match,
-                        "release": "Sample.Show.S02E05.1080p.WEB-DL",
-                        "files": [
-                            {
-                                "file_id": 987654,
-                                "cd_number": 1,
-                                "file_name": "Sample.Show.S02E05.en.srt"
-                            }
-                        ]
-                    }
-                },
-                {
-                    "id": "102",
-                    "type": "subtitle",
-                    "attributes": {
-                        "language": "ja",
-                        "hearing_impaired": true,
-                        "foreign_parts_only": true,
-                        "moviehash_match": false,
-                        "release": "Sample.Show.S02E05.JP.ASS",
-                        "files": [
-                            {
-                                "file_id": 987655,
-                                "cd_number": 1,
-                                "file_name": "Sample.Show.S02E05.ja.ass"
-                            }
-                        ]
-                    }
-                }
-            ]
-        })),
-    ))
-}
-
-async fn mock_download(
-    State(state): State<MockState>,
-    headers: HeaderMap,
-    Json(body): Json<Value>,
-) -> Result<(StatusCode, HeaderMap, Json<Value>), (StatusCode, Json<Value>)> {
-    check_auth_headers(&headers)?;
-
-    let file_id = body.get("file_id").and_then(Value::as_u64).unwrap_or(0);
-    if file_id != 987654 {
-        return Err((
-            StatusCode::NOT_FOUND,
-            Json(json!({ "message": "file_id not found" })),
-        ));
-    }
-
-    let cdn_root = state.base_url.trim_end_matches("/api/v1");
-    Ok((
-        StatusCode::OK,
-        rate_limit_headers("2", "997"),
-        Json(json!({
-            "link": format!("{cdn_root}/cdn/987654/episode.en.srt"),
-            "file_name": "Sample.Show.S02E05.en.srt",
-            "requests": 3,
-            "remaining": 97,
-            "reset_time_utc": "2027-01-01T00:00:00Z"
-        })),
-    ))
-}
-
-async fn mock_cdn_file(
-    State(state): State<MockState>,
-    headers: HeaderMap,
-) -> (StatusCode, HeaderMap, &'static str) {
-    if headers.contains_key("api-key") {
-        state.cdn_saw_api_key.store(true, Ordering::SeqCst);
-    }
-    let mut out = HeaderMap::new();
-    out.insert(
-        "content-type",
-        HeaderValue::from_static("text/plain; charset=utf-8"),
-    );
-    (StatusCode::OK, out, SAMPLE_SRT)
-}
-
-fn write_temp_secret(name: &str, value: &str) -> std::path::PathBuf {
-    let path = std::env::temp_dir().join(format!(
-        "suyori-opensubtitles-test-{}-{name}.secret",
-        std::process::id()
-    ));
-    fs::write(&path, format!("{value}\n")).expect("write temp secret file");
-    path
+fn test_config(base_url: &str) -> OpenSubtitlesConfig {
+    let dir = tempfile::tempdir().unwrap();
+    let secret_path = dir.path().join("key");
+    fs::write(&secret_path, TEST_API_KEY).unwrap();
+    OpenSubtitlesConfig::default()
+        .with_api_base_url(base_url)
+        .with_api_key_file(&format!("file://{}", secret_path.display()))
+        .unwrap()
+        .with_user_agent(TEST_USER_AGENT)
 }
 
 fn make_client_config() -> ClientConfig {
@@ -229,14 +38,7 @@ fn make_client_config() -> ClientConfig {
 #[tokio::test]
 async fn conformance_manifest_and_health() {
     let (mock, handle) = spawn_mock_opensubtitles().await;
-    let secret_path = write_temp_secret("conformance", TEST_API_KEY);
-    let uri_secret = format!("file://{}", secret_path.display());
-
-    let cfg = OpenSubtitlesConfig::default()
-        .with_api_base_url(mock.base_url.clone())
-        .with_api_key_file(&uri_secret)
-        .expect("load secret file")
-        .with_user_agent(TEST_USER_AGENT);
+    let cfg = test_config(&mock.base_url);
 
     assert_plugin_conformance(build_router(cfg.clone()))
         .await
@@ -304,21 +106,13 @@ async fn conformance_manifest_and_health() {
     assert!(!validation.valid);
     assert!(validation.errors.iter().any(|e| e.contains("file://")));
 
-    let _ = fs::remove_file(&secret_path);
     handle.abort();
 }
 
 #[tokio::test]
 async fn search_by_ids_hash_fetch_and_rate_limits() {
     let (mock, handle) = spawn_mock_opensubtitles().await;
-    let secret_path = write_temp_secret("search", TEST_API_KEY);
-    let uri_secret = format!("file://{}", secret_path.display());
-
-    let cfg = OpenSubtitlesConfig::default()
-        .with_api_base_url(mock.base_url.clone())
-        .with_api_key_file(&uri_secret)
-        .expect("load secret file")
-        .with_user_agent(TEST_USER_AGENT);
+    let cfg = test_config(&mock.base_url);
 
     let router = build_router(cfg);
     let transport = ServiceTransport::new(ConnectRpcService::new(router));
@@ -369,8 +163,14 @@ async fn search_by_ids_hash_fetch_and_rate_limits() {
         .to_owned_message();
 
     let captured = mock.last_search_query.lock().await.clone();
-    assert_eq!(captured.get("imdb_id").map(String::as_str), Some("0944947"));
-    assert_eq!(captured.get("tmdb_id").map(String::as_str), Some("1399"));
+    assert_eq!(
+        captured.get("parent_imdb_id").map(String::as_str),
+        Some("944947")
+    );
+    assert_eq!(
+        captured.get("parent_tmdb_id").map(String::as_str),
+        Some("1399")
+    );
     assert_eq!(
         captured.get("moviehash").map(String::as_str),
         Some("8e245d9679d31e12")
@@ -382,6 +182,8 @@ async fn search_by_ids_hash_fetch_and_rate_limits() {
         Some("5")
     );
     assert!(!captured.contains_key("query"));
+    assert!(!captured.contains_key("imdb_id"));
+    assert!(!captured.contains_key("tmdb_id"));
 
     assert_eq!(search_resp.tracks.len(), 2);
     let first = &search_resp.tracks[0];
@@ -444,16 +246,15 @@ async fn search_by_ids_hash_fetch_and_rate_limits() {
     assert_eq!(dl_bucket.remaining, 97);
     assert!(dl_bucket.reset_at.is_set());
 
-    let _ = fs::remove_file(&secret_path);
     handle.abort();
 }
 
 #[tokio::test]
-async fn missing_api_key_reports_degraded_and_rejects_calls() {
+async fn missing_api_key_reports_unhealthy_and_rejects_calls() {
     let cfg = OpenSubtitlesConfig::default();
     assert_plugin_conformance(build_router(cfg.clone()))
         .await
-        .expect("unconfigured plugin still passes conformance");
+        .unwrap();
 
     let transport = ServiceTransport::new(ConnectRpcService::new(build_router(cfg)));
     let plugin_client = PluginServiceClient::new(transport.clone(), make_client_config());
@@ -467,7 +268,7 @@ async fn missing_api_key_reports_degraded_and_rejects_calls() {
         .to_owned_message();
     assert_eq!(
         health.state,
-        EnumValue::from(HealthState::HEALTH_STATE_DEGRADED)
+        EnumValue::from(HealthState::HEALTH_STATE_UNHEALTHY)
     );
 
     let err = sub_client
