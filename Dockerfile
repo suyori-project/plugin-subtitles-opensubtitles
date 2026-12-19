@@ -1,6 +1,9 @@
-FROM rust:1-slim-bookworm AS builder
+FROM docker.io/library/rust:1-slim-bookworm AS builder
 WORKDIR /src
-COPY . .
+RUN apt-get update && apt-get install -y --no-install-recommends cmake build-essential pkg-config ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY Cargo.toml Cargo.lock ./
+COPY src ./src
+ARG CARGO_BUILD_JOBS
 RUN cargo build --release --locked --bin suyori-plugin-subtitles-opensubtitles
 
 FROM gcr.io/distroless/cc-debian12:nonroot

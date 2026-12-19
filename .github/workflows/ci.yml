@@ -10,5 +10,15 @@ jobs:
   rust:
     uses: suyori-project/.github/.github/workflows/reusable-rust.yml@main
 
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check authenticated subtitle search and download across a restart
+        run: ./tests/container.sh
+
   hygiene:
     uses: suyori-project/.github/.github/workflows/reusable-public-hygiene.yml@main

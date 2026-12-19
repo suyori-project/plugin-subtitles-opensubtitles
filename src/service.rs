@@ -1,6 +1,5 @@
 //! ConnectRPC `PluginLifecycle` and `SubtitlesPluginService` implementations for OpenSubtitles.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use suyori_contracts::CONTRACT_VERSION;
@@ -15,9 +14,8 @@ use suyori_contracts::suyori::plugin::v1::{
     SearchSubtitlesRequest, SearchSubtitlesResponse, SubtitlesPluginService,
 };
 use suyori_plugin_sdk::{ConfigValidation, HealthReport, ManifestBuilder, PluginLifecycle};
-use tokio::sync::RwLock;
 
-use crate::client::{self, OpenSubtitlesError, RateLimitSnapshot, SearchQuery};
+use crate::client::{self, OpenSubtitlesError, Provider, RateLimitSnapshot, SearchQuery};
 use crate::config::{OpenSubtitlesConfig, validate_http_url};
 
 /// Plugin manifest identifier registered with Suyori Core.
@@ -35,48 +33,30 @@ pub struct OpenSubtitlesPlugin {
 
 struct OpenSubtitlesInner {
     manifest: PluginManifest,
-    config: OpenSubtitlesConfig,
-    http: Result<reqwest::Client, String>,
-    rate_limits: RwLock<BTreeMap<String, RateLimitSnapshot>>,
+    config: Arc<OpenSubtitlesConfig>,
+    provider: Result<Provider, OpenSubtitlesError>,
 }
 
 impl OpenSubtitlesPlugin {
     /// Construct a new [`OpenSubtitlesPlugin`] from declarative configuration.
     pub fn new(config: OpenSubtitlesConfig) -> Self {
         let manifest = build_manifest(&config);
-        let http = reqwest::Client::builder()
-            .timeout(config.request_timeout)
-            .build()
-            .map_err(|err| format!("failed to construct HTTP client: {err}"));
-
+        let config = Arc::new(config);
+        let provider = Provider::new(config.clone());
         Self {
             inner: Arc::new(OpenSubtitlesInner {
                 manifest,
                 config,
-                http,
-                rate_limits: RwLock::new(BTreeMap::new()),
+                provider,
             }),
         }
     }
 
-    fn http_client(&self) -> Result<&reqwest::Client, ConnectError> {
+    fn provider(&self) -> Result<&Provider, ConnectError> {
         self.inner
-            .http
+            .provider
             .as_ref()
-            .map_err(|msg| ConnectError::internal(msg.clone()))
-    }
-
-    fn require_api_key(&self) -> Result<&str, OpenSubtitlesError> {
-        self.inner
-            .config
-            .api_key
-            .as_ref()
-            .map(|secret| secret.expose())
-            .ok_or_else(|| {
-                OpenSubtitlesError::MissingConfig(
-                    "OPENSUBTITLES_API_KEY_FILE is not configured".into(),
-                )
-            })
+            .map_err(|_| ConnectError::failed_precondition("OpenSubtitles initialization failed"))
     }
 }
 
@@ -86,30 +66,31 @@ impl PluginLifecycle for OpenSubtitlesPlugin {
     }
 
     async fn health_check(&self) -> HealthReport {
-        let Ok(http) = self.http_client() else {
-            return HealthReport::unhealthy("HTTP client initialization failed");
+        let Ok(provider) = self.provider() else {
+            return HealthReport::unhealthy("OpenSubtitles initialization failed");
         };
-
-        let Some(api_key) = self.inner.config.api_key.as_ref() else {
-            return HealthReport::degraded("OPENSUBTITLES_API_KEY_FILE is not configured")
-                .with_detail("api_base_url", self.inner.config.api_base_url.clone());
-        };
-
-        match client::check_health(
-            http,
-            &self.inner.config.api_base_url,
-            api_key.expose(),
-            &self.inner.config.user_agent,
-            &self.inner.rate_limits,
-        )
-        .await
+        if provider.config.api_key.is_none() {
+            return HealthReport::unhealthy("OPENSUBTITLES_API_KEY_FILE is not configured");
+        }
+        match provider
+            .api::<serde_json::Value>("infos/formats", None, None)
+            .await
         {
-            Ok(()) => HealthReport::healthy("OpenSubtitles REST API v1 reachable")
-                .with_detail("api_base_url", self.inner.config.api_base_url.clone()),
-            Err(OpenSubtitlesError::RateLimited(msg)) => HealthReport::degraded(msg)
-                .with_detail("api_base_url", self.inner.config.api_base_url.clone()),
-            Err(err) => HealthReport::unhealthy(format!("OpenSubtitles API unreachable: {err}"))
-                .with_detail("api_base_url", self.inner.config.api_base_url.clone()),
+            Ok(value)
+                if value
+                    .pointer("/data/output_formats")
+                    .and_then(|v| v.as_array())
+                    .is_some_and(|formats| {
+                        formats
+                            .iter()
+                            .any(|v| v.as_str().is_some_and(|s| !s.is_empty()))
+                    }) =>
+            {
+                HealthReport::healthy("OpenSubtitles REST API v1 reachable")
+            }
+            Ok(_) => HealthReport::unhealthy("invalid OpenSubtitles formats response"),
+            Err(OpenSubtitlesError::RateLimited(msg)) => HealthReport::degraded(msg),
+            Err(err) => HealthReport::unhealthy(format!("OpenSubtitles API unreachable: {err}")),
         }
     }
 
@@ -121,10 +102,12 @@ impl PluginLifecycle for OpenSubtitlesPlugin {
         }
 
         if let Some(cfg) = config {
-            if cfg.fields.contains_key("api_key") {
-                validation = validation.with_error(
-                    "inline `api_key` is forbidden; configure `api_key_file` with a file:// secret path",
-                );
+            if ["api_key", "username", "password", "token"]
+                .iter()
+                .any(|key| cfg.fields.contains_key(*key))
+            {
+                validation = validation
+                    .with_error("inline credentials are forbidden; use file:// secret paths");
             }
 
             if let Some(raw_url) = string_field(cfg, "api_base_url")
@@ -133,13 +116,18 @@ impl PluginLifecycle for OpenSubtitlesPlugin {
                 validation = validation.with_error(err.to_string());
             }
 
-            if let Some(raw_key_file) = string_field(cfg, "api_key_file")
-                && !raw_key_file.starts_with("file://")
-            {
-                validation = validation
-                    .with_warning("`api_key_file` should use an explicit file:// secret URI");
+            for key in ["api_key_file", "username_file", "password_file"] {
+                if cfg.fields.contains_key(key)
+                    && !string_field(cfg, key).is_some_and(|s| s.starts_with("file:///"))
+                {
+                    validation =
+                        validation.with_error(format!("{key} requires a file:/// secret URI"));
+                }
             }
-
+            if cfg.fields.contains_key("username_file") != cfg.fields.contains_key("password_file")
+            {
+                validation = validation.with_error("configure both login secret files");
+            }
             if let Some(ua) = string_field(cfg, "user_agent")
                 && ua.trim().is_empty()
             {
@@ -161,8 +149,11 @@ impl PluginLifecycle for OpenSubtitlesPlugin {
     }
 
     async fn rate_limits(&self) -> Vec<RateLimitBucket> {
-        self.inner
-            .rate_limits
+        let Ok(provider) = self.provider() else {
+            return vec![];
+        };
+        provider
+            .limits
             .read()
             .await
             .values()
@@ -178,20 +169,8 @@ impl SubtitlesPluginService for OpenSubtitlesPlugin {
         request: ServiceRequest<'_, SearchSubtitlesRequest>,
     ) -> ServiceResult<impl Encodable<SearchSubtitlesResponse> + Send + use<'a>> {
         let req = request.to_owned_message();
-        let http = self.http_client()?;
-        let api_key = self.require_api_key().map_err(map_error)?;
         let query = SearchQuery::from_request(&req).map_err(map_error)?;
-
-        let tracks = client::search_subtitles(
-            http,
-            &self.inner.config.api_base_url,
-            api_key,
-            &self.inner.config.user_agent,
-            &query,
-            &self.inner.rate_limits,
-        )
-        .await
-        .map_err(map_error)?;
+        let tracks = self.provider()?.search(&query).await.map_err(map_error)?;
 
         Ok(Response::new(SearchSubtitlesResponse {
             tracks,
@@ -205,21 +184,8 @@ impl SubtitlesPluginService for OpenSubtitlesPlugin {
         request: ServiceRequest<'_, FetchSubtitleRequest>,
     ) -> ServiceResult<impl Encodable<FetchSubtitleResponse> + Send + use<'a>> {
         let req = request.to_owned_message();
-        let http = self.http_client()?;
-        let api_key = self.require_api_key().map_err(map_error)?;
         let file_id = client::parse_track_file_id(&req.track_id).map_err(map_error)?;
-
-        let response = client::fetch_subtitle(
-            http,
-            &self.inner.config.api_base_url,
-            api_key,
-            &self.inner.config.user_agent,
-            file_id,
-            self.inner.config.max_payload_bytes,
-            &self.inner.rate_limits,
-        )
-        .await
-        .map_err(map_error)?;
+        let response = self.provider()?.fetch(file_id).await.map_err(map_error)?;
 
         Ok(Response::new(response))
     }

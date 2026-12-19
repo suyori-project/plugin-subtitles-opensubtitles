@@ -1,0 +1,140 @@
+//! Keep film, series, and episode identifiers isolated before issuing provider requests.
+use std::time::Duration;
+use suyori_contracts::buffa::{EnumValue, MessageField};
+use suyori_contracts::suyori::common::v1::{CanonicalRef, EpisodeRef, ExternalId, MediaDomain};
+use suyori_contracts::suyori::plugin::v1::SearchSubtitlesRequest;
+use suyori_plugin_subtitles_opensubtitles::{OpenSubtitlesConfig, client::SearchQuery};
+
+fn entry(domain: MediaDomain) -> SearchSubtitlesRequest {
+    SearchSubtitlesRequest {
+        media: MessageField::some(CanonicalRef {
+            canonical_id: "media".into(),
+            domain: EnumValue::from(domain),
+            external_ids: vec![
+                ExternalId {
+                    provider: "imdb".into(),
+                    domain: EnumValue::from(domain),
+                    value: "tt0000123".into(),
+                    ..Default::default()
+                },
+                ExternalId {
+                    provider: "tmdb".into(),
+                    domain: EnumValue::from(MediaDomain::MEDIA_DOMAIN_SHOW),
+                    value: "00456".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+fn episode() -> EpisodeRef {
+    EpisodeRef {
+        canonical_media_id: "media".into(),
+        episode_number: 7,
+        season_number: Some(0),
+        external_ids: vec![ExternalId {
+            provider: "imdb".into(),
+            value: "tt0000987".into(),
+            domain: EnumValue::from(MediaDomain::MEDIA_DOMAIN_SHOW),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn direct_ids_for_films_and_standalone_anime_never_include_show_ids() {
+    for domain in [
+        MediaDomain::MEDIA_DOMAIN_MOVIE,
+        MediaDomain::MEDIA_DOMAIN_ANIME,
+    ] {
+        let q = SearchQuery::from_request(&entry(domain)).unwrap();
+        assert_eq!(q.imdb_id.as_deref(), Some("123"));
+        assert!(q.tmdb_id.is_none());
+        assert!(q.parent_imdb_id.is_none() && q.parent_tmdb_id.is_none());
+    }
+}
+
+#[test]
+fn direct_episode_and_series_identifiers_remain_distinct() {
+    let mut request = entry(MediaDomain::MEDIA_DOMAIN_SHOW);
+    request.episode = MessageField::some(episode());
+    let q = SearchQuery::from_request(&request).unwrap();
+    assert_eq!(q.parent_imdb_id.as_deref(), Some("123"));
+    assert_eq!(q.parent_tmdb_id.as_deref(), Some("456"));
+    assert_eq!(q.imdb_id.as_deref(), Some("987"));
+    assert!(q.tmdb_id.is_none());
+    assert_eq!(q.season_number, Some(0));
+    assert_eq!(q.episode_number, Some(7));
+}
+
+#[test]
+fn incompatible_episode_is_rejected() {
+    let mut film = entry(MediaDomain::MEDIA_DOMAIN_MOVIE);
+    film.episode = MessageField::some(episode());
+    assert!(SearchQuery::from_request(&film).is_err());
+    let mut show = entry(MediaDomain::MEDIA_DOMAIN_SHOW);
+    show.episode = MessageField::some(EpisodeRef {
+        canonical_media_id: "elsewhere".into(),
+        ..Default::default()
+    });
+    assert!(SearchQuery::from_request(&show).is_err());
+}
+
+#[test]
+fn title_fallback_only_uses_moviehash_when_valid() {
+    let mut request = SearchSubtitlesRequest {
+        release_title: "Sample Movie".into(),
+        file_hash: "invalid".into(),
+        languages: vec!["FR".into(), "en".into(), "fr".into()],
+        ..Default::default()
+    };
+    let query = SearchQuery::from_request(&request).unwrap();
+    assert_eq!(query.query.as_deref(), Some("sample movie"));
+    assert_eq!(query.languages.as_deref(), Some("en,fr"));
+    assert!(query.moviehash.is_none());
+    request.file_hash = "1234567890abcdef".into();
+    let query = SearchQuery::from_request(&request).unwrap();
+    assert!(query.query.is_none());
+    assert_eq!(query.moviehash.as_deref(), Some("1234567890abcdef"));
+}
+
+#[test]
+fn credentials_must_be_mounted_files_and_configuration_has_finite_bounds() {
+    let config = OpenSubtitlesConfig::default();
+    for raw in ["/run/secrets/key", "file://relative", "inline"] {
+        assert!(config.clone().with_api_key_file(raw).is_err());
+        assert!(config.clone().with_login_files(raw, raw).is_err());
+    }
+    for endpoint in [
+        "https://user:pass@api.example/",
+        "http://api.opensubtitles.com",
+        "http://127.0.0.1/?key=private",
+        "file:///etc/hosts",
+    ] {
+        let error = config
+            .clone()
+            .with_api_base_url(endpoint)
+            .validate()
+            .unwrap_err();
+        assert!(!error.to_string().contains(endpoint));
+    }
+    for bytes in [0, usize::MAX] {
+        assert!(
+            config
+                .clone()
+                .with_max_payload_bytes(bytes)
+                .validate()
+                .is_err()
+        );
+    }
+    assert!(
+        config
+            .with_request_timeout(Duration::ZERO)
+            .validate()
+            .is_err()
+    );
+}
