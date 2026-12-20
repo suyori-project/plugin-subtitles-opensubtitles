@@ -15,7 +15,7 @@ use suyori_contracts::suyori::plugin::v1::{
 };
 use suyori_plugin_sdk::{ConfigValidation, HealthReport, ManifestBuilder, PluginLifecycle};
 
-use crate::client::{self, OpenSubtitlesError, Provider, RateLimitSnapshot, SearchQuery};
+use crate::client::{self, OpenSubtitlesError, Provider, RateLimitSnapshot};
 use crate::config::{OpenSubtitlesConfig, validate_http_url};
 
 /// Plugin manifest identifier registered with Suyori Core.
@@ -169,8 +169,7 @@ impl SubtitlesPluginService for OpenSubtitlesPlugin {
         request: ServiceRequest<'_, SearchSubtitlesRequest>,
     ) -> ServiceResult<impl Encodable<SearchSubtitlesResponse> + Send + use<'a>> {
         let req = request.to_owned_message();
-        let query = SearchQuery::from_request(&req).map_err(map_error)?;
-        let tracks = self.provider()?.search(&query).await.map_err(map_error)?;
+        let tracks = self.provider()?.search(&req).await.map_err(map_error)?;
 
         Ok(Response::new(SearchSubtitlesResponse {
             tracks,

@@ -1,0 +1,128 @@
+{
+  "page": 1,
+  "per_page": 50,
+  "total_count": 22,
+  "total_pages": 1,
+  "data": [
+    {
+      "id": "8520224",
+      "type": "subtitle",
+      "attributes": {
+        "language": "fr",
+        "hearing_impaired": false,
+        "foreign_parts_only": false,
+        "release": "Desperate Housewives S01E05 Come In, Stranger (VO+STFR&EN)_track4",
+        "download_count": 147,
+        "new_download_count": 77,
+        "from_trusted": false,
+        "files": [
+          {
+            "file_id": 9443515,
+            "cd_number": 1,
+            "file_name": "Desperate Housewives S01E05 Come In_ Stranger (VO+STFR.EN)_track4_fre"
+          }
+        ]
+      }
+    },
+    {
+      "id": "1252961",
+      "type": "subtitle",
+      "attributes": {
+        "language": "fr",
+        "hearing_impaired": false,
+        "foreign_parts_only": false,
+        "release": "S01E05",
+        "download_count": 3622,
+        "new_download_count": 131,
+        "from_trusted": false,
+        "files": [
+          {
+            "file_id": 1348525,
+            "cd_number": 1,
+            "file_name": "Desperate Housewives - s01e05.fr"
+          }
+        ]
+      }
+    },
+    {
+      "id": "1253367",
+      "type": "subtitle",
+      "attributes": {
+        "language": "fr",
+        "hearing_impaired": false,
+        "foreign_parts_only": false,
+        "release": "Desperate Housewives S01E05 - hdtv_lol",
+        "download_count": 1110,
+        "new_download_count": 37,
+        "from_trusted": false,
+        "files": [
+          {
+            "file_id": 1348886,
+            "cd_number": 1,
+            "file_name": "Desperate Housewives S01E05 - hdtv_lol"
+          }
+        ]
+      }
+    },
+    {
+      "id": "1254138",
+      "type": "subtitle",
+      "attributes": {
+        "language": "en",
+        "hearing_impaired": false,
+        "foreign_parts_only": false,
+        "release": "Desperate.Housewives.S01E05.720p.WEB-DL.Dual.Audio",
+        "download_count": 5071,
+        "new_download_count": 550,
+        "from_trusted": false,
+        "files": [
+          {
+            "file_id": 1349583,
+            "cd_number": 1,
+            "file_name": "Desperate.Housewives.S01E05.720p.WEB-DL.Dual.Audio-eng"
+          }
+        ]
+      }
+    },
+    {
+      "id": "1253856",
+      "type": "subtitle",
+      "attributes": {
+        "language": "en",
+        "hearing_impaired": false,
+        "foreign_parts_only": false,
+        "release": "Desperate.Housewives.S01.DVDRip.XviD-WAT",
+        "download_count": 25300,
+        "new_download_count": 1025,
+        "from_trusted": true,
+        "files": [
+          {
+            "file_id": 1349324,
+            "cd_number": 1,
+            "file_name": "desperate.housewives.s01e05.dvdrip.xvid-wat"
+          }
+        ]
+      }
+    },
+    {
+      "id": "6733990",
+      "type": "subtitle",
+      "attributes": {
+        "language": "en",
+        "hearing_impaired": false,
+        "foreign_parts_only": false,
+        "release": "Desperate Housewives S01E05 Come in, Stranger.DVDRip.NonHI.cc.en.BNVST",
+        "download_count": 1427,
+        "new_download_count": 458,
+        "from_trusted": true,
+        "files": [
+          {
+            "file_id": 7703193,
+            "cd_number": 1,
+            "file_name": "Desperate Housewives S01E05 Come in_ Stranger.DVDRip.NonHI.cc.en.BNVST"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 // Isolated test fixture. Bodies are projected from the provider's OpenAPI examples.
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { matching, takeRequests } from "./search.mjs";
 
 process.on("SIGTERM", () => process.exit(0));
 const schema = JSON.parse(readFileSync(new URL("openapi.json", import.meta.url)));
@@ -14,6 +15,7 @@ createServer(async (req, res) => {
     res.end(JSON.stringify(body));
   };
   if (url.pathname === "/counters") return send(200, counters);
+  if (url.pathname === "/requests") return send(200, takeRequests());
   if (url.pathname === "/outage") {
     unavailable = url.searchParams.get("enabled") === "yes";
     return send(200, {});
@@ -36,6 +38,9 @@ createServer(async (req, res) => {
       return;
     }
     res.writeHead(200, {"content-type":"text/plain"});
+    if (url.pathname === "/cdn/selected.ass") {
+      return res.end("[Script Info]\nScriptType: v4.00+\n[Events]\nDialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\\i1}Sample\n");
+    }
     return res.end(subtitle);
   }
   if (unavailable) return send(503, {message:"outage"});
@@ -54,7 +59,8 @@ createServer(async (req, res) => {
   if (url.pathname === "/api/v1/infos/formats") return send(200, schema.formats);
   if (url.pathname === "/api/v1/subtitles") {
     const params = url.searchParams;
-    if (params.get("parent_imdb_id") !== "4154" || params.get("parent_tmdb_id") !== "7" ||
+    if (params.get("parent_imdb_id") !== "4154") return matching(params, res, send);
+    if (params.get("parent_tmdb_id") !== "7" ||
         params.get("episode_number") !== "5" || params.has("imdb_id") || params.has("tmdb_id")) {
       return send(400, {});
     }
@@ -65,12 +71,15 @@ createServer(async (req, res) => {
     response.total_pages = 2;
     if (page === 2) {
       const files = response.data[0].attributes.files;
-      files.push({...files[0], file_id:9443516});
+      files.push({...files[0], file_id:9443516, cd_number:2});
     }
     return send(200, response);
   }
   if (url.pathname === "/api/v1/download" && req.method === "POST") {
     const id = JSON.parse(body).file_id;
+    if (id === 102) {
+      return send(200, {...schema.download, file_name:"selected.ass", link:"http://provider:4000/cdn/selected.ass"});
+    }
     const path = {9443515:"sample.srt",9443516:"large",9443517:"reject-redirect"}[id];
     if (!path) return send(404, {message:"secret-query"});
     return send(200, {...schema.download, link:"http://provider:4000/cdn/" + path + "?secret-query"});

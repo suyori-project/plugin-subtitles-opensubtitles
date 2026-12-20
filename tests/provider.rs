@@ -25,6 +25,7 @@ use tokio::task::JoinHandle;
 
 #[derive(Clone, Copy)]
 enum Mode {
+    PublishedSearch,
     Expired,
     Rejected,
     Refused,
@@ -77,6 +78,10 @@ async fn search(State(state): State<Arc<StateData>>, headers: HeaderMap) -> Resp
     state.searches.fetch_add(1, SeqCst);
     if !headers.contains_key("api-key") || !headers.contains_key("authorization") {
         return StatusCode::FORBIDDEN.into_response();
+    }
+    if matches!(state.mode, Mode::PublishedSearch) {
+        return Json(serde_json::from_str::<Value>(include_str!("fixtures/search.json")).unwrap())
+            .into_response();
     }
     if matches!(state.mode, Mode::Limited) {
         return (
@@ -194,6 +199,40 @@ impl Harness {
             }
         }
     }
+}
+
+#[tokio::test]
+async fn published_results_follow_the_requested_language_then_trust_and_popularity() {
+    let app = Harness::start(Mode::PublishedSearch).await;
+    for languages in [["en", "fr"], ["fr", "en"]] {
+        let tracks = app
+            .client
+            .search_subtitles(SearchSubtitlesRequest {
+                file_name: Some("episode.mkv".into()),
+                languages: languages.map(str::to_owned).to_vec(),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .into_view()
+            .to_owned_message()
+            .tracks;
+        let english = ["os:1349324", "os:7703193", "os:1349583"];
+        let french = ["os:1348525", "os:1348886", "os:9443515"];
+        let expected = if languages[0] == "en" {
+            [english, french]
+        } else {
+            [french, english]
+        };
+        assert_eq!(
+            tracks
+                .iter()
+                .map(|t| t.track_id.as_str())
+                .collect::<Vec<_>>(),
+            expected.concat()
+        );
+    }
+    assert_eq!(app.state.searches.load(SeqCst), 2);
 }
 
 #[tokio::test]
