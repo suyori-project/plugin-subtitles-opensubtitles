@@ -103,6 +103,49 @@ fn title_fallback_only_uses_moviehash_when_valid() {
 }
 
 #[test]
+fn file_name_is_a_basename_and_never_an_untrusted_path_or_url() {
+    let mut request = SearchSubtitlesRequest {
+        file_name: Some("Orbit.S02E04.mkv".into()),
+        file_hash: "ABCD1234567890EF".into(),
+        release_title: "Fallback".into(),
+        ..Default::default()
+    };
+    let query = SearchQuery::from_request(&request).unwrap();
+    assert_eq!(query.query.as_deref(), Some("orbit.s02e04.mkv"));
+    assert_eq!(query.moviehash.as_deref(), Some("abcd1234567890ef"));
+    for unsafe_name in [
+        "../clip.mkv",
+        "/data/a.mkv",
+        "C:\\x.mkv",
+        "https://example.invalid/a",
+        "line\nbreak",
+    ] {
+        request.file_name = Some(unsafe_name.into());
+        let error = SearchQuery::from_request(&request).unwrap_err();
+        assert!(!error.to_string().contains(unsafe_name));
+    }
+}
+
+#[test]
+fn anidb_numbers_never_become_imdb_or_tmdb_ids() {
+    let mut request = entry(MediaDomain::MEDIA_DOMAIN_ANIME);
+    let mut media = request.media.into_option().unwrap();
+    media.external_ids[0].provider = "anidb".into();
+    request.media = MessageField::some(media);
+    assert!(SearchQuery::from_request(&request).is_err());
+    request.file_name = Some("Orbit.mkv".into());
+    request.episode = MessageField::some(EpisodeRef {
+        absolute_number: Some(21),
+        ..Default::default()
+    });
+    let query = SearchQuery::from_request(&request).unwrap();
+    assert!(query.imdb_id.is_none() && query.tmdb_id.is_none());
+    assert!(query.parent_imdb_id.is_none() && query.parent_tmdb_id.is_none());
+    assert_eq!(query.episode_number, Some(21));
+    assert_eq!(query.query.as_deref(), Some("orbit.mkv"));
+}
+
+#[test]
 fn credentials_must_be_mounted_files_and_configuration_has_finite_bounds() {
     let config = OpenSubtitlesConfig::default();
     for raw in ["/run/secrets/key", "file://relative", "inline"] {

@@ -1,12 +1,12 @@
-//! Build provider-specific search filters and collect paged results without ranking them.
+//! Construct provider search filters and retry empty results with less specific input.
 use crate::client::{OpenSubtitlesError, Provider, upstream};
-use crate::download::infer_format_from_filename;
-use crate::service::PLUGIN_ID;
-use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use suyori_contracts::buffa::EnumValue;
 use suyori_contracts::suyori::common::v1::{ExternalId, MediaDomain};
 use suyori_contracts::suyori::plugin::v1::{SearchSubtitlesRequest, SubtitleTrack};
+
+mod tracks;
+use tracks::{Page, Tracks};
 
 /// Query criteria extracted from a [`SearchSubtitlesRequest`].
 #[derive(Debug, Default, Clone)]
@@ -21,7 +21,7 @@ pub struct SearchQuery {
     pub parent_tmdb_id: Option<String>,
     /// OpenSubtitles 64-bit file hash (`moviehash`).
     pub moviehash: Option<String>,
-    /// Fallback text query from `release_title` when no strong IDs or hash exist.
+    /// Lowercase release filename or fallback title for a text search.
     pub query: Option<String>,
     /// Comma-separated lowercase language codes.
     pub languages: Option<String>,
@@ -68,16 +68,26 @@ impl SearchQuery {
             q.imdb_id = find_id(&ep.external_ids, "imdb", domain);
             q.tmdb_id = find_id(&ep.external_ids, "tmdb", domain);
             q.season_number = ep.season_number;
-            q.episode_number = (ep.episode_number > 0).then_some(ep.episode_number);
+            q.episode_number = (ep.episode_number > 0)
+                .then_some(ep.episode_number)
+                .or_else(|| {
+                    (domain == EnumValue::from(MediaDomain::MEDIA_DOMAIN_ANIME))
+                        .then_some(ep.absolute_number)
+                        .flatten()
+                        .filter(|number| *number > 0)
+                });
         }
         let hash = req.file_hash.trim();
         if hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
             q.moviehash = Some(hash.to_ascii_lowercase());
         }
 
-        let title = req.release_title.trim();
-        if !title.is_empty() && !q.has_strong_id() && q.moviehash.is_none() {
-            q.query = Some(title.to_lowercase());
+        let name = filename(req)?;
+        if !q.has_strong_id() {
+            q.query = name;
+            if q.moviehash.is_none() && q.query.is_none() {
+                q.query = release_title(req);
+            }
         }
 
         let langs: BTreeSet<String> = req
@@ -92,7 +102,7 @@ impl SearchQuery {
 
         if !q.has_strong_id() && q.moviehash.is_none() && q.query.is_none() {
             return Err(OpenSubtitlesError::InvalidArgument(
-                "at least one of imdb_id, tmdb_id, file_hash, or release_title is required".into(),
+                "provide an IMDb or TMDB mapping, moviehash, file_name or release_title".into(),
             ));
         }
 
@@ -104,6 +114,57 @@ impl SearchQuery {
             || self.tmdb_id.is_some()
             || self.parent_imdb_id.is_some()
             || self.parent_tmdb_id.is_some()
+    }
+
+    fn attempts(&self, req: &SearchSubtitlesRequest) -> Vec<Self> {
+        // An episode ID is already specific. Combining it with parent/season
+        // filters can hide a correct match when numbering differs.
+        let mut first = self.clone();
+        if first.imdb_id.is_some() || first.tmdb_id.is_some() {
+            first.parent_imdb_id = None;
+            first.parent_tmdb_id = None;
+            first.episode_number = None;
+            first.season_number = None;
+        }
+        let mut attempts = vec![first.clone()];
+        if first.moviehash.take().is_some() && (first.has_strong_id() || first.query.is_some()) {
+            attempts.push(first);
+        }
+        if (self.imdb_id.is_some() || self.tmdb_id.is_some())
+            && (self.parent_imdb_id.is_some() || self.parent_tmdb_id.is_some())
+            && self.episode_number.is_some()
+        {
+            attempts.push(Self {
+                imdb_id: None,
+                tmdb_id: None,
+                moviehash: None,
+                ..self.clone()
+            });
+        }
+        let text = Self {
+            languages: self.languages.clone(),
+            season_number: self.season_number,
+            episode_number: self.episode_number,
+            ..Default::default()
+        };
+        let name = req
+            .file_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_lowercase);
+        for query in [name, release_title(req)].into_iter().flatten() {
+            if !attempts
+                .iter()
+                .any(|q| q.moviehash.is_none() && q.query.as_ref() == Some(&query))
+            {
+                attempts.push(Self {
+                    query: Some(query),
+                    ..text.clone()
+                });
+            }
+        }
+        attempts
     }
 
     fn params(&self) -> BTreeMap<&'static str, String> {
@@ -122,6 +183,33 @@ impl SearchQuery {
         .filter_map(|(k, v)| v.map(|v| (k, v)))
         .collect()
     }
+}
+
+fn filename(req: &SearchSubtitlesRequest) -> Result<Option<String>, OpenSubtitlesError> {
+    let Some(raw) = req.file_name.as_deref() else {
+        return Ok(None);
+    };
+    let name = raw.trim();
+    if name.len() > 1024
+        || matches!(name, "." | "..")
+        || name.contains(['/', '\\', ':', '?'])
+        || raw.chars().any(char::is_control)
+    {
+        return Err(OpenSubtitlesError::InvalidArgument(
+            "file_name must be a base filename".into(),
+        ));
+    }
+    Ok((!name.is_empty()).then(|| name.to_lowercase()))
+}
+
+fn release_title(req: &SearchSubtitlesRequest) -> Option<String> {
+    let title = req.release_title.trim();
+    (!title.is_empty()
+        && title.len() <= 1024
+        && !title.contains("://")
+        && !title.starts_with(['/', '\\'])
+        && !title.chars().any(char::is_control))
+    .then(|| title.to_lowercase())
 }
 
 fn find_id(ids: &[ExternalId], provider: &str, domain: EnumValue<MediaDomain>) -> Option<String> {
@@ -154,112 +242,46 @@ fn find_id(ids: &[ExternalId], provider: &str, domain: EnumValue<MediaDomain>) -
 impl Provider {
     pub(crate) async fn search(
         &self,
-        query: &SearchQuery,
+        req: &SearchSubtitlesRequest,
     ) -> Result<Vec<SubtitleTrack>, OpenSubtitlesError> {
-        let mut params = query.params();
-        let mut seen = BTreeSet::new();
-        let mut tracks = Vec::new();
-        // Bound broad text searches to eight pages and 400 distinct files.
-        for page in 1..=8 {
-            if page > 1 {
-                params.insert("page", page.to_string());
-            }
-            let parsed: SearchResponseDto = self.api("subtitles", Some(&params), None).await?;
-            if parsed.page.is_some_and(|n| n != page) {
-                return Err(upstream("unexpected subtitle page"));
-            }
-            let finished = parsed.total_pages <= page || parsed.data.is_empty();
-            for item in parsed.data {
-                let attrs = item.attributes;
-                let language = attrs
-                    .language
-                    .unwrap_or_default()
-                    .trim()
-                    .to_ascii_lowercase();
-                let hearing_impaired = attrs.hearing_impaired.unwrap_or(false);
-                let forced = attrs.foreign_parts_only.unwrap_or(false);
-                let confidence = if attrs.moviehash_match == Some(true) {
-                    1.0
-                } else if query.has_strong_id() {
-                    0.85
-                } else {
-                    0.6
-                };
-
-                for file in attrs.files {
-                    if tracks.len() >= 400 {
-                        return Ok(tracks);
-                    }
-                    if file.file_id == 0 || !seen.insert(file.file_id) {
-                        continue;
-                    }
-                    let format = file
-                        .file_name
-                        .as_deref()
-                        .and_then(infer_format_from_filename)
-                        .unwrap_or_else(|| "srt".to_owned());
-                    let label = attrs
-                        .release
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .or_else(|| {
-                            file.file_name
-                                .as_deref()
-                                .map(str::trim)
-                                .filter(|s| !s.is_empty())
-                        })
-                        .map(ToOwned::to_owned)
-                        .unwrap_or_else(|| format!("OpenSubtitles #{}", file.file_id));
-
-                    tracks.push(SubtitleTrack {
-                        track_id: format!("os:{}", file.file_id),
-                        language: language.clone(),
-                        label,
-                        format,
-                        hearing_impaired,
-                        forced,
-                        source_plugin_id: PLUGIN_ID.to_owned(),
-                        match_confidence: Some(confidence),
-                        ..Default::default()
-                    });
+        let query = SearchQuery::from_request(req)?;
+        let mut tracks = Tracks::new(req);
+        let mut requests = 0;
+        // Share the eight-page budget across every fallback. An API error
+        // (including a rate limit) must never trigger another search.
+        for attempt in query.attempts(req) {
+            let mut params = attempt.params();
+            if !attempt.has_strong_id()
+                && let Some(media) = req.media.as_option()
+            {
+                if req.episode.is_set() || media.domain == MediaDomain::MEDIA_DOMAIN_SHOW {
+                    params.insert("type", "episode".into());
+                } else if media.domain == MediaDomain::MEDIA_DOMAIN_MOVIE {
+                    params.insert("type", "movie".into());
                 }
             }
-
-            if finished || tracks.len() >= 400 {
+            for page in 1..=8 {
+                if page > 1 {
+                    params.insert("page", page.to_string());
+                }
+                requests += 1;
+                let parsed: Page = self.api("subtitles", Some(&params), None).await?;
+                if parsed.page.is_some_and(|n| n != page) {
+                    return Err(upstream("unexpected subtitle page"));
+                }
+                let finished = parsed.total_pages <= page || parsed.data.is_empty();
+                tracks.extend(parsed, &attempt);
+                if tracks.is_full() || requests == 8 {
+                    return Ok(tracks.finish());
+                }
+                if finished {
+                    break;
+                }
+            }
+            if !tracks.is_empty() {
                 break;
             }
         }
-        Ok(tracks)
+        Ok(tracks.finish())
     }
-}
-
-#[derive(Debug, Deserialize)]
-struct SearchResponseDto {
-    page: Option<u32>,
-    #[serde(default)]
-    total_pages: u32,
-    data: Vec<SubtitleItemDto>,
-}
-
-#[derive(Debug, Deserialize)]
-struct SubtitleItemDto {
-    attributes: SubtitleAttributesDto,
-}
-
-#[derive(Debug, Deserialize)]
-struct SubtitleAttributesDto {
-    language: Option<String>,
-    hearing_impaired: Option<bool>,
-    foreign_parts_only: Option<bool>,
-    moviehash_match: Option<bool>,
-    release: Option<String>,
-    #[serde(default)]
-    files: Vec<SubtitleFileDto>,
-}
-
-#[derive(Debug, Deserialize)]
-struct SubtitleFileDto {
-    file_id: u64,
-    file_name: Option<String>,
 }

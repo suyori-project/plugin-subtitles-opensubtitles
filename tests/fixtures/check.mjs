@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
+import { checkMatching } from "./matching.mjs";
 
 const api = "http://plugin:8081";
 const fixture = "http://127.0.0.1:4000";
@@ -49,11 +50,16 @@ await rpc("FetchSubtitle", {trackId:"os:9443517"},"unavailable");
 await rpc("FetchSubtitle", {trackId:"os:99999"},"not_found");
 const quota = (await rpc("GetRateLimitStatus")).buckets.find(b => b.bucketName === "opensubtitles_downloads");
 assert.equal(quota.remaining,97);
+await checkMatching(rpc, fixture);
 await fetch(fixture + "/outage?enabled=yes");
 await health("unhealthy");
+await rpc("SearchSubtitles", {fileName: "Orbit.mkv", releaseTitle: "Orbit Title"}, "unavailable");
 await fetch(fixture + "/outage?enabled=no");
 await health("healthy");
+const recovered = await rpc("SearchSubtitles", {fileName:"Orbit.mkv", releaseTitle:"Orbit Title"});
+assert.equal(recovered.tracks.length, 6);
+assert.deepEqual(await (await fetch(fixture + "/requests")).json(), [{query:"orbit.mkv"}]);
 const runs = process.argv[2] === "restart" ? 2 : 1;
 assert.deepEqual(await (await fetch(fixture + "/counters")).json(),
-  {logins:runs, files:3*runs, leaked:false, searches:2*runs});
+  {logins:runs, files:4*runs, leaked:false, searches:2*runs});
 console.log(process.argv[2] + " passed. Login reuse, paging, subtitles, quota, size and redirect rejection, outage and recovery verified.");

@@ -2,7 +2,13 @@
 
 This [Suyori](https://github.com/suyori-project) plugin searches OpenSubtitles and returns subtitle files through [SubtitlesPluginService](https://github.com/suyori-project/contracts/blob/main/proto/suyori/plugin/v1/playback.proto). It can run as a standalone service or under a path prefix in a plugin host.
 
-Search accepts IMDb and TMDB IDs, an OpenSubtitles movie hash, language preferences and episode numbers. Series IDs are sent separately from episode IDs. When IDs and a valid hash are unavailable, search uses the release title. Results include up to eight pages or 400 distinct files.
+## Matching subtitles
+
+Pass the selected video's OpenSubtitles movie hash in `file_hash` (16 hexadecimal characters) and its base filename in `file_name`. Keep paths and URLs out of the filename. The plugin uses the filename with the hash when no supported external ID is available. An empty result can fall back to the filename and then `release_title`. A provider error or rate limit stops the search. All attempts share a budget of eight pages and 400 distinct files.
+
+Supply movie or episode IMDb and TMDB IDs separately from series IDs. The plugin tries an episode's own IDs before the parent IDs and episode coordinates. For Anime, include any mapped IMDb or TMDB IDs in the Anime domain alongside the AniDB ID. OpenSubtitles has [no direct AniDB search parameter](https://ai.opensubtitles.com/api-docs). An unmapped entry needs a hash, filename or title.
+
+Results follow the requested language order. Within a language, the plugin favors an exact hash or filename match, then styled ASS and SSA tracks for Anime or WebVTT and SRT for other titles. It keeps hearing-impaired, forced and multi-disc variants separate. Trust and download counts break ties between otherwise similar tracks. Fetch a selected track by its returned ID.
 
 ## Configuration
 
