@@ -38,6 +38,7 @@ const caps = (await rpc("GetSubtitleCapabilities")).capabilities;
 assert.equal(caps.supportsFileHashSearch, true);
 assert.equal(caps.supportsReleaseTitleSearch, true);
 assert.ok(caps.supportedFormats.includes("srt"));
+assert.deepEqual(caps.supportedHashAlgorithms, ["opensubtitles_moviehash", "moviehash"]);
 const search = await rpc("SearchSubtitles", {
   media:{domain:"MEDIA_DOMAIN_SHOW", externalIds:[
     {provider:"imdb", value:"tt0004154", domain:"MEDIA_DOMAIN_SHOW"},

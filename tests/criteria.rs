@@ -103,6 +103,35 @@ fn title_fallback_only_uses_moviehash_when_valid() {
 }
 
 #[test]
+fn file_hashes_map_takes_precedence_over_legacy_file_hash() {
+    let mut request = SearchSubtitlesRequest {
+        file_hash: "0000000000000000".into(),
+        ..Default::default()
+    };
+    request
+        .file_hashes
+        .insert("moviehash".into(), "AABBCCDDEEFF0011".into());
+    let query = SearchQuery::from_request(&request).unwrap();
+    assert_eq!(query.moviehash.as_deref(), Some("aabbccddeeff0011"));
+
+    request
+        .file_hashes
+        .insert("opensubtitles_moviehash".into(), "1122334455667788".into());
+    let query = SearchQuery::from_request(&request).unwrap();
+    assert_eq!(query.moviehash.as_deref(), Some("1122334455667788"));
+
+    let mut unsupported = SearchSubtitlesRequest {
+        file_hash: "9988776655443322".into(),
+        ..Default::default()
+    };
+    unsupported
+        .file_hashes
+        .insert("sha256".into(), "deadbeef".into());
+    let query = SearchQuery::from_request(&unsupported).unwrap();
+    assert_eq!(query.moviehash.as_deref(), Some("9988776655443322"));
+}
+
+#[test]
 fn file_name_is_a_basename_and_never_an_untrusted_path_or_url() {
     let mut request = SearchSubtitlesRequest {
         file_name: Some("Orbit.S02E04.mkv".into()),
