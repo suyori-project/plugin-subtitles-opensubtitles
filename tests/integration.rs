@@ -99,6 +99,10 @@ async fn conformance_manifest_and_health() {
     assert!(caps.supports_release_title_search);
     assert!(caps.supports_hearing_impaired_filter);
     assert!(caps.supports_forced_filter);
+    assert_eq!(
+        caps.supported_hash_algorithms,
+        vec!["opensubtitles_moviehash", "moviehash"]
+    );
 
     let health = client
         .health_check(HealthCheckRequest::default())

@@ -75,10 +75,7 @@ impl SearchQuery {
                     .filter(|number| *number > 0)
             });
         }
-        let hash = req.file_hash.trim();
-        if hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
-            q.moviehash = Some(hash.to_ascii_lowercase());
-        }
+        q.moviehash = extract_moviehash(req);
 
         let name = filename(req)?;
         if !q.has_strong_id() {
@@ -181,6 +178,28 @@ impl SearchQuery {
         .filter_map(|(k, v)| v.map(|v| (k, v)))
         .collect()
     }
+}
+
+const SUPPORTED_HASH_ALGORITHMS: &[&str] = &["opensubtitles_moviehash", "moviehash"];
+
+fn normalize_moviehash(raw: &str) -> Option<String> {
+    let hash = raw.trim();
+    (hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| hash.to_ascii_lowercase())
+}
+
+fn extract_moviehash(req: &SearchSubtitlesRequest) -> Option<String> {
+    for algorithm in SUPPORTED_HASH_ALGORITHMS {
+        if let Some(value) = req.file_hashes.iter().find_map(|(key, value)| {
+            key.trim()
+                .eq_ignore_ascii_case(algorithm)
+                .then_some(value.as_str())
+                .and_then(normalize_moviehash)
+        }) {
+            return Some(value);
+        }
+    }
+    normalize_moviehash(&req.file_hash)
 }
 
 fn filename(req: &SearchSubtitlesRequest) -> Result<Option<String>, OpenSubtitlesError> {

@@ -191,6 +191,10 @@ impl SubtitlesPluginService for OpenSubtitlesPlugin {
                 supports_release_title_search: true,
                 supports_hearing_impaired_filter: true,
                 supports_forced_filter: true,
+                supported_hash_algorithms: vec![
+                    "opensubtitles_moviehash".to_owned(),
+                    "moviehash".to_owned(),
+                ],
                 ..Default::default()
             }),
             ..Default::default()
