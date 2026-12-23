@@ -17,7 +17,7 @@ async function health(expected) {
 }
 
 async function rpc(method, data = {}, code = undefined) {
-  const service = ["SearchSubtitles","FetchSubtitle"].includes(method) ? "SubtitlesPluginService" : "PluginService";
+  const service = ["GetSubtitleCapabilities","SearchSubtitles","FetchSubtitle"].includes(method) ? "SubtitlesPluginService" : "PluginService";
   const response = await fetch(api + "/suyori.plugin.v1." + service + "/" + method, {
     method:"POST", body:JSON.stringify(data), signal: AbortSignal.timeout(5000),
     headers:{"content-type":"application/json", "connect-protocol-version":"1"}
@@ -34,6 +34,10 @@ async function rpc(method, data = {}, code = undefined) {
 await health("healthy");
 assert.equal((await rpc("GetManifest")).manifest.id, "subtitles_opensubtitles");
 assert.equal((await rpc("HealthCheck")).state, "HEALTH_STATE_HEALTHY");
+const caps = (await rpc("GetSubtitleCapabilities")).capabilities;
+assert.equal(caps.supportsFileHashSearch, true);
+assert.equal(caps.supportsReleaseTitleSearch, true);
+assert.ok(caps.supportedFormats.includes("srt"));
 const search = await rpc("SearchSubtitles", {
   media:{domain:"MEDIA_DOMAIN_SHOW", externalIds:[
     {provider:"imdb", value:"tt0004154", domain:"MEDIA_DOMAIN_SHOW"},

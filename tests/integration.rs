@@ -13,9 +13,9 @@ use suyori_contracts::suyori::common::v1::{
     CanonicalRef, EpisodeKind, EpisodeRef, ExternalId, HealthState, MediaDomain,
 };
 use suyori_contracts::suyori::plugin::v1::{
-    FetchSubtitleRequest, GetManifestRequest, GetRateLimitStatusRequest, HealthCheckRequest,
-    PluginCategory, PluginServiceClient, SearchSubtitlesRequest, SubtitlesPluginServiceClient,
-    ValidateConfigRequest,
+    FetchSubtitleRequest, GetManifestRequest, GetRateLimitStatusRequest,
+    GetSubtitleCapabilitiesRequest, HealthCheckRequest, PluginCategory, PluginServiceClient,
+    SearchSubtitlesRequest, SubtitlesPluginServiceClient, ValidateConfigRequest,
 };
 use suyori_plugin_sdk::conformance::assert_plugin_conformance;
 use suyori_plugin_subtitles_opensubtitles::{OpenSubtitlesConfig, PLUGIN_ID, build_router};
@@ -45,7 +45,8 @@ async fn conformance_manifest_and_health() {
         .expect("OpenSubtitles plugin must satisfy base conformance");
 
     let transport = ServiceTransport::new(ConnectRpcService::new(build_router(cfg)));
-    let client = PluginServiceClient::new(transport, make_client_config());
+    let client = PluginServiceClient::new(transport.clone(), make_client_config());
+    let sub_client = SubtitlesPluginServiceClient::new(transport, make_client_config());
 
     let manifest = client
         .get_manifest(GetManifestRequest::default())
@@ -70,6 +71,34 @@ async fn conformance_manifest_and_health() {
             EnumValue::from(MediaDomain::MEDIA_DOMAIN_MOVIE),
         ]
     );
+
+    let caps = sub_client
+        .get_subtitle_capabilities(GetSubtitleCapabilitiesRequest::default())
+        .await
+        .expect("get_subtitle_capabilities")
+        .into_view()
+        .to_owned_message()
+        .capabilities
+        .into_option()
+        .expect("subtitle capabilities set");
+    assert_eq!(
+        caps.supported_domains,
+        vec![
+            EnumValue::from(MediaDomain::MEDIA_DOMAIN_ANIME),
+            EnumValue::from(MediaDomain::MEDIA_DOMAIN_SHOW),
+            EnumValue::from(MediaDomain::MEDIA_DOMAIN_MOVIE),
+        ]
+    );
+    assert_eq!(
+        caps.supported_formats,
+        vec![
+            "srt", "vtt", "ass", "ssa", "sub", "smi", "mpl", "dfxp", "ttml"
+        ]
+    );
+    assert!(caps.supports_file_hash_search);
+    assert!(caps.supports_release_title_search);
+    assert!(caps.supports_hearing_impaired_filter);
+    assert!(caps.supports_forced_filter);
 
     let health = client
         .health_check(HealthCheckRequest::default())
@@ -149,7 +178,7 @@ async fn search_by_ids_hash_fetch_and_rate_limits() {
                 canonical_media_id: "01950000-0000-7000-8000-000000000001".into(),
                 kind: EnumValue::from(EpisodeKind::EPISODE_KIND_REGULAR),
                 season_number: Some(2),
-                episode_number: 5,
+                episode_number: Some(5),
                 ..Default::default()
             }),
             languages: vec!["EN".into(), "ja".into()],
