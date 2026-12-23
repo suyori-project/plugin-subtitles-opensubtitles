@@ -68,14 +68,12 @@ impl SearchQuery {
             q.imdb_id = find_id(&ep.external_ids, "imdb", domain);
             q.tmdb_id = find_id(&ep.external_ids, "tmdb", domain);
             q.season_number = ep.season_number;
-            q.episode_number = (ep.episode_number > 0)
-                .then_some(ep.episode_number)
-                .or_else(|| {
-                    (domain == EnumValue::from(MediaDomain::MEDIA_DOMAIN_ANIME))
-                        .then_some(ep.absolute_number)
-                        .flatten()
-                        .filter(|number| *number > 0)
-                });
+            q.episode_number = ep.episode_number.or_else(|| {
+                (domain == EnumValue::from(MediaDomain::MEDIA_DOMAIN_ANIME))
+                    .then_some(ep.absolute_number)
+                    .flatten()
+                    .filter(|number| *number > 0)
+            });
         }
         let hash = req.file_hash.trim();
         if hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {

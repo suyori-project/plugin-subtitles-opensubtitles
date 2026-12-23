@@ -3,15 +3,16 @@
 use std::sync::Arc;
 
 use suyori_contracts::CONTRACT_VERSION;
-use suyori_contracts::buffa::EnumValue;
+use suyori_contracts::buffa::{EnumValue, MessageField};
 use suyori_contracts::buffa_types::google::protobuf::{Struct, value};
 use suyori_contracts::connectrpc::{
     ConnectError, Encodable, RequestContext, Response, ServiceRequest, ServiceResult,
 };
 use suyori_contracts::suyori::common::v1::MediaDomain;
 use suyori_contracts::suyori::plugin::v1::{
-    FetchSubtitleRequest, FetchSubtitleResponse, PluginCategory, PluginManifest, RateLimitBucket,
-    SearchSubtitlesRequest, SearchSubtitlesResponse, SubtitlesPluginService,
+    FetchSubtitleRequest, FetchSubtitleResponse, GetSubtitleCapabilitiesRequest,
+    GetSubtitleCapabilitiesResponse, PluginCategory, PluginManifest, RateLimitBucket,
+    SearchSubtitlesRequest, SearchSubtitlesResponse, SubtitleCapabilities, SubtitlesPluginService,
 };
 use suyori_plugin_sdk::{ConfigValidation, HealthReport, ManifestBuilder, PluginLifecycle};
 
@@ -163,6 +164,39 @@ impl PluginLifecycle for OpenSubtitlesPlugin {
 }
 
 impl SubtitlesPluginService for OpenSubtitlesPlugin {
+    async fn get_subtitle_capabilities<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        _request: ServiceRequest<'_, GetSubtitleCapabilitiesRequest>,
+    ) -> ServiceResult<impl Encodable<GetSubtitleCapabilitiesResponse> + Send + use<'a>> {
+        Ok(Response::new(GetSubtitleCapabilitiesResponse {
+            capabilities: MessageField::some(SubtitleCapabilities {
+                supported_domains: vec![
+                    EnumValue::from(MediaDomain::MEDIA_DOMAIN_ANIME),
+                    EnumValue::from(MediaDomain::MEDIA_DOMAIN_SHOW),
+                    EnumValue::from(MediaDomain::MEDIA_DOMAIN_MOVIE),
+                ],
+                supported_formats: vec![
+                    "srt".to_owned(),
+                    "vtt".to_owned(),
+                    "ass".to_owned(),
+                    "ssa".to_owned(),
+                    "sub".to_owned(),
+                    "smi".to_owned(),
+                    "mpl".to_owned(),
+                    "dfxp".to_owned(),
+                    "ttml".to_owned(),
+                ],
+                supports_file_hash_search: true,
+                supports_release_title_search: true,
+                supports_hearing_impaired_filter: true,
+                supports_forced_filter: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }))
+    }
+
     async fn search_subtitles<'a>(
         &'a self,
         _ctx: RequestContext,

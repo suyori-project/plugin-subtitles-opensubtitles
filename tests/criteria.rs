@@ -33,7 +33,7 @@ fn entry(domain: MediaDomain) -> SearchSubtitlesRequest {
 fn episode() -> EpisodeRef {
     EpisodeRef {
         canonical_media_id: "media".into(),
-        episode_number: 7,
+        episode_number: Some(7),
         season_number: Some(0),
         external_ids: vec![ExternalId {
             provider: "imdb".into(),
@@ -143,6 +143,31 @@ fn anidb_numbers_never_become_imdb_or_tmdb_ids() {
     assert!(query.parent_imdb_id.is_none() && query.parent_tmdb_id.is_none());
     assert_eq!(query.episode_number, Some(21));
     assert_eq!(query.query.as_deref(), Some("orbit.mkv"));
+}
+
+#[test]
+fn episode_zero_is_preserved_distinct_from_unset() {
+    let mut zero = entry(MediaDomain::MEDIA_DOMAIN_SHOW);
+    zero.episode = MessageField::some(EpisodeRef {
+        canonical_media_id: "media".into(),
+        season_number: Some(0),
+        episode_number: Some(0),
+        ..Default::default()
+    });
+    let zero_query = SearchQuery::from_request(&zero).unwrap();
+    assert_eq!(zero_query.season_number, Some(0));
+    assert_eq!(zero_query.episode_number, Some(0));
+
+    let mut unset = entry(MediaDomain::MEDIA_DOMAIN_SHOW);
+    unset.episode = MessageField::some(EpisodeRef {
+        canonical_media_id: "media".into(),
+        season_number: Some(1),
+        episode_number: None,
+        ..Default::default()
+    });
+    let unset_query = SearchQuery::from_request(&unset).unwrap();
+    assert_eq!(unset_query.season_number, Some(1));
+    assert_eq!(unset_query.episode_number, None);
 }
 
 #[test]
